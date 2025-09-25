@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block content %}
+
+<!-- ✅ Toast Welcome (affiché en haut à droite) -->
+{% if request.args.get("welcome") %}
+<div class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 1100;">
+  <div id="welcomeToast" class="toast align-items-center text-bg-primary border-0" role="alert">
+    <div class="d-flex">
+      <div class="toast-body">
+        👋 Bienvenue {{ current_user.username }} ! Ravi de vous revoir 🎉
+      </div>
+      <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div class="row g-4">
+  <div class="col-lg-6">
+    <div class="card widget">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <div>
+            <h6 class="text-muted mb-1">Earning</h6>
+            <small class="text-muted">Last 7 Days</small>
+          </div>
+          <div class="text-end">
+            <div class="h5 text-white">€ {{ '%.2f'|format(e_vals|sum) }}</div>
+            <span class="badge bg-amber-subtle text-amber border-amber-subtle rounded-pill">Demo</span>
+          </div>
+        </div>
+        <div id="earningChart"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="card widget">
+      <div class="card-body">
+        <h6 class="text-muted mb-1">Total Orders</h6>
+        <div id="ordersChart"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="card widget">
+      <div class="card-body">
+        <h6 class="text-muted mb-2">Profit</h6>
+        <div id="profitChart"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="card widget">
+      <div class="card-body">
+        <h6 class="text-muted mb-2">Customers (Last 7 Days)</h6>
+        <div id="customersChart"></div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const eLabels = {{ e_labels|tojson }};
+  const eVals = {{ e_vals|tojson }};
+  const oLabels = {{ o_labels|tojson }};
+  const oVals = {{ o_vals|tojson }};
+  const profitVals = {{ profit_vals|tojson }};
+  const cLabels = {{ c_labels|tojson }};
+  const cVals = {{ c_vals|tojson }};
+
+  // ✅ Afficher automatiquement le toast au chargement
+  document.addEventListener("DOMContentLoaded", () => {
+    const toastEl = document.getElementById('welcomeToast');
+    if (toastEl) {
+      const toast = new bootstrap.Toast(toastEl, { delay: 2000 });
+      toast.show();
+    }
+  });
+</script>
+<script src="{{ url_for('static', filename='js/charts.js') }}"></script>
+{% endblock %}

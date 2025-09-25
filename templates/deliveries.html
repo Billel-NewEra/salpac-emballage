@@ -1,0 +1,36 @@
+
+{% extends "base.html" %}
+{% block content %}
+<div class="card widget">
+  <div class="card-body">
+    <h5 class="mb-3">Livraisons</h5>
+    <div class="table-responsive">
+      <table id="deliveriesTable" class="table table-dark align-middle table-striped table-borderless w-100">
+        <thead><tr><th>#</th><th>Commande</th><th>Client</th><th>Date</th><th>Statut</th><th>Bon</th></tr></thead>
+        <tbody>
+          {% for d in deliveries %}
+          <tr>
+            <td>{{ d.id }}</td>
+            <td>{{ d.order_id }}</td>
+            <td>{{ d.client }}</td>
+            <td>{{ d.date }}</td>
+            <td>
+              {% if d.status == 'Livrée' %}
+                <span class="badge bg-success-subtle text-success border-success-subtle">Livrée</span>
+              {% else %}
+                <span class="badge bg-info-subtle text-info border-info-subtle">En transit</span>
+              {% endif %}
+            </td>
+            <td><a class="btn btn-sm btn-primary" target="_blank" href="{{ url_for('bon_livraison', delivery_id=d.id) }}">📄 Bon</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/tables.js') }}"></script>
+{% endblock %}
