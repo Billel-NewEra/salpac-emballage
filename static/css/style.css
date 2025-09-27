@@ -14,7 +14,7 @@
 body {
   background: var(--bg-body);
   color: var(--text);
-  font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', sans-serif;
+  font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
 }
 
 .sidebar {
@@ -86,7 +86,7 @@ body {
 }
 .card .card-title, .h5, h5, h6 { color: var(--text-strong); }
 
-/* Badges subtils (statuts Commandes/Livraisons) */
+/* Badges subtils (statuts) */
 .badge { font-weight: 600; }
 
 .bg-success-subtle    { background: rgba(34,197,94,0.15) !important; }
@@ -109,7 +109,7 @@ body {
 .text-secondary       { color: #94A3B8 !important; }
 .border-secondary-subtle { border: 1px solid rgba(148,163,184,0.25) !important; }
 
-/* (optionnel) pastille de couleur dans badges */
+/* Pastille dans badges */
 .badge-dot {
   position: relative;
   padding-left: 1.2rem;
@@ -167,8 +167,6 @@ body {
   padding: 0.5rem 0;
   z-index: 2000 !important;
 }
-
-/* Items du dropdown */
 .dropdown-menu .dropdown-item {
   color: var(--text-strong);
   font-size: 0.9rem;
@@ -190,7 +188,7 @@ body {
   color: var(--text-strong);
 }
 
-/* Bouton Déconnexion (danger) */
+/* Déconnexion */
 .logout-item-danger {
   color: #dc3545 !important;
   font-weight: 600;
@@ -206,6 +204,6 @@ body {
   color: #fff !important;
 }
 
-/* Toasts & alertes */
+/* Toasts */
 .alert { border-radius: 12px; }
 .toast-container { z-index: 1100; }

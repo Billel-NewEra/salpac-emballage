@@ -1,319 +1,319 @@
-
-from flask import Flask, render_template, request, redirect, url_for, flash, make_response
-from flask_login import LoginManager, login_user, login_required, logout_user, UserMixin, current_user
-from werkzeug.security import generate_password_hash, check_password_hash
-import sqlite3, io, os
+from flask import Flask, render_template, request, redirect, url_for, flash
+import sqlite3
 from datetime import datetime, timedelta
-from reportlab.pdfgen import canvas
-
-DB_PATH = os.path.join(os.path.dirname(__file__), "instance", "app.db")
+from flask_login import (
+    LoginManager, UserMixin, login_user, logout_user,
+    login_required, current_user
+)
+from werkzeug.security import generate_password_hash, check_password_hash
 
 app = Flask(__name__)
 app.secret_key = "change_this_to_a_real_secret_key"
 
-# ---------- Login manager ----------
+# --- Flask-Login config ---
 login_manager = LoginManager()
 login_manager.init_app(app)
-login_manager.login_view = "login"
+login_manager.login_view = "login"  # si accès non autorisé → /login
 
-def get_conn():
-    conn = sqlite3.connect(DB_PATH)
+# --- Connexion sqlite3 brut ---
+def get_db_connection():
+    conn = sqlite3.connect("instance/local.sqlite")
     conn.row_factory = sqlite3.Row
     return conn
 
-def init_db():
-    os.makedirs(os.path.join(os.path.dirname(__file__), "instance"), exist_ok=True)
-    conn = get_conn()
-    cur = conn.cursor()
+# --- Helpers sûrs pour lire des colonnes optionnelles ---
+def row_get(row, key, default=None):
+    # sqlite3.Row expose row.keys()
+    return row[key] if key in row.keys() else default
 
-    # Users
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT UNIQUE NOT NULL,
-            password_hash TEXT NOT NULL
-        );
-    """)
-
-    # Domain tables
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS clients (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            email TEXT,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP
-        );
-    """)
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS orders (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            client_id INTEGER NOT NULL,
-            date TEXT NOT NULL,
-            status TEXT NOT NULL CHECK(status IN ('En cours','Livraison','Livrée')),
-            total REAL NOT NULL,
-            FOREIGN KEY(client_id) REFERENCES clients(id)
-        );
-    """)
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS deliveries (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            order_id INTEGER NOT NULL,
-            client_id INTEGER NOT NULL,
-            date TEXT NOT NULL,
-            status TEXT NOT NULL CHECK(status IN ('En transit','Livrée')),
-            FOREIGN KEY(order_id) REFERENCES orders(id),
-            FOREIGN KEY(client_id) REFERENCES clients(id)
-        );
-    """)
-    conn.commit()
-
-    # Seed admin user if missing
-    cur.execute("SELECT COUNT(*) FROM users")
-    if cur.fetchone()[0] == 0:
-        cur.execute("INSERT INTO users (username, password_hash) VALUES (?,?)",
-                    ("admin", generate_password_hash("admin123")))
-        conn.commit()
-
-    # Seed domain data if empty
-    cur.execute("SELECT COUNT(*) FROM clients")
-    if cur.fetchone()[0] == 0:
-        clients = [
-            ("Acme Corp", "contact@acme.example"),
-            ("Globex", "sales@globex.example"),
-            ("Soylent", "info@soylent.example"),
-            ("Initech", "hello@initech.example"),
-            ("Umbrella", "hq@umbrella.example"),
-        ]
-        cur.executemany("INSERT INTO clients (name, email) VALUES (?,?)", clients)
-        conn.commit()
-
-        cur.execute("SELECT id, name FROM clients")
-        cmap = {row["name"]: row["id"] for row in cur.fetchall()}
-
-        today = datetime.utcnow().date()
-        seed_orders = [
-            (cmap["Acme Corp"], (today - timedelta(days=6)).isoformat(), "Livrée", 320.50),
-            (cmap["Globex"], (today - timedelta(days=5)).isoformat(), "Livrée", 122.90),
-            (cmap["Soylent"], (today - timedelta(days=5)).isoformat(), "En cours", 89.00),
-            (cmap["Initech"], (today - timedelta(days=4)).isoformat(), "Livraison", 450.00),
-            (cmap["Acme Corp"], (today - timedelta(days=3)).isoformat(), "Livrée", 220.00),
-            (cmap["Umbrella"], (today - timedelta(days=2)).isoformat(), "Livrée", 980.00),
-            (cmap["Globex"], (today - timedelta(days=1)).isoformat(), "En cours", 150.00),
-            (cmap["Acme Corp"], today.isoformat(), "Livraison", 300.00),
-        ]
-        cur.executemany("INSERT INTO orders (client_id,date,status,total) VALUES (?,?,?,?)", seed_orders)
-        conn.commit()
-
-        cur.execute("SELECT id, client_id, date, status FROM orders")
-        for o in cur.fetchall():
-            if o["status"] in ("Livraison", "Livrée"):
-                dstatus = "En transit" if o["status"] == "Livraison" else "Livrée"
-                cur.execute("INSERT INTO deliveries (order_id, client_id, date, status) VALUES (?,?,?,?)",
-                            (o["id"], o["client_id"], o["date"], dstatus))
-        conn.commit()
-
-    conn.close()
-
-with app.app_context():
-    init_db()
-
-# ---------- Flask-Login user class ----------
+# --- User class (Flask-Login) ---
 class User(UserMixin):
-    def __init__(self, id, username, password_hash):
-        self.id = str(id)
+    def __init__(self, id, username, password_hash, role, client_id):
+        self.id = id
         self.username = username
         self.password_hash = password_hash
+        self.role = role
+        self.client_id = client_id
 
-def load_user_from_row(row):
-    if not row: return None
-    return User(row["id"], row["username"], row["password_hash"])
+def _row_to_user(row):
+    if not row:
+        return None
+    # role / client_id → défauts si les colonnes n’existent pas (ancienne DB)
+    role = row_get(row, "role", "admin")
+    client_id = row_get(row, "client_id", None)
+    return User(row["id"], row["username"], row["password_hash"], role, client_id)
+
+def get_user_by_id(user_id):
+    conn = get_db_connection()
+    row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    conn.close()
+    return _row_to_user(row)
+
+def get_user_by_username(username):
+    conn = get_db_connection()
+    row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    conn.close()
+    return _row_to_user(row)
 
 @login_manager.user_loader
 def load_user(user_id):
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM users WHERE id=?", (user_id,))
-    row = cur.fetchone()
-    conn.close()
-    return load_user_from_row(row)
+    return get_user_by_id(user_id)
 
-# ---------- Auth routes ----------
-@app.route("/login", methods=["GET","POST"])
+# ============================
+#   ROUTES AUTHENTIFICATION
+# ============================
+
+@app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
-        username = request.form.get("username","").strip()
-        password = request.form.get("password","")
-        conn = get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT * FROM users WHERE username=?", (username,))
-        row = cur.fetchone()
-        conn.close()
-        if row and check_password_hash(row["password_hash"], password):
-            user = load_user_from_row(row)
+        username = request.form["username"].strip()
+        password = request.form["password"].strip()
+        user = get_user_by_username(username)
+        if user and check_password_hash(user.password_hash, password):
             login_user(user)
-            # ✅ redirige vers dashboard avec welcome=1
+            # on affiche le toast de bienvenue dans dashboard.html via ?welcome=1
             return redirect(url_for("dashboard", welcome=1))
         else:
-            flash("Identifiants invalides", "danger")
+            flash("Nom d'utilisateur ou mot de passe incorrect ❌", "danger")
     return render_template("login.html")
 
 @app.route("/logout")
 @login_required
 def logout():
     logout_user()
-    flash("Déconnecté", "info")
+    flash("Vous êtes déconnecté ✅", "info")
     return redirect(url_for("login"))
 
-# ---------- Helpers (charts) ----------
-def last_7_days_labels():
-    today = datetime.utcnow().date()
-    days = [(today - timedelta(days=i)) for i in range(6,-1,-1)]
-    return [d.strftime("%a") for d in days], [d.isoformat() for d in days]
+@app.route("/whoami")
+@login_required
+def whoami():
+    return f"Utilisateur connecté : {current_user.username} | rôle = {getattr(current_user, 'role', 'admin')} | client_id = {getattr(current_user, 'client_id', None)}"
 
-def earnings_last_7_days():
-    labels, dates = last_7_days_labels()
-    conn = get_conn()
-    cur = conn.cursor()
-    vals = []
-    for d in dates:
-        cur.execute("SELECT COALESCE(SUM(total),0) FROM orders WHERE date=?", (d,))
-        vals.append(round(cur.fetchone()[0] or 0, 2))
-    conn.close()
-    return labels, vals
+# ============================
+#   CONTEXT PROCESSOR
+# ============================
 
-def orders_last_7_days():
-    labels, dates = last_7_days_labels()
-    conn = get_conn()
-    cur = conn.cursor()
-    vals = []
-    for d in dates:
-        cur.execute("SELECT COUNT(*) FROM orders WHERE date=?", (d,))
-        vals.append(cur.fetchone()[0] or 0)
-    conn.close()
-    return labels, vals
+@app.context_processor
+def inject_now():
+    return {'current_year': datetime.now().year}
 
-def profit_breakdown():
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("SELECT COALESCE(SUM(total),0) FROM orders")
-    total = cur.fetchone()[0] or 0
-    profit = total * 0.30
-    cost = total * 0.60
-    fees = total * 0.10
-    conn.close()
-    return [round(profit,2), round(cost,2), round(fees,2)]
+@app.context_processor
+def inject_client_name():
+    client_name = None
+    # si la DB users n’a pas la colonne role → on considère admin par défaut
+    role = getattr(current_user, "role", "admin") if current_user.is_authenticated else "admin"
+    if current_user.is_authenticated and role == "client":
+        conn = get_db_connection()
+        row = conn.execute(
+            "SELECT Entreprise FROM client WHERE N = ?", (getattr(current_user, "client_id", -1),)
+        ).fetchone()
+        conn.close()
+        if row:
+            client_name = row["Entreprise"]
+    return dict(client_name=client_name)
 
-def customers_activity_last_7_days():
-    labels, dates = last_7_days_labels()
-    conn = get_conn()
-    cur = conn.cursor()
-    vals = []
-    for d in dates:
-        cur.execute("SELECT COUNT(DISTINCT client_id) FROM orders WHERE date=?", (d,))
-        vals.append(cur.fetchone()[0] or 0)
-    conn.close()
-    return labels, vals
+# ============================
+#   ROUTES PRINCIPALES
+# ============================
 
-# ---------- Routes (protected) ----------
+# ---- Dashboard (nom d’endpoint aligné avec base.html) ----
 @app.route("/")
 @login_required
 def dashboard():
-    e_labels, e_vals = earnings_last_7_days()
-    o_labels, o_vals = orders_last_7_days()
-    profit_vals = profit_breakdown()
-    c_labels, c_vals = customers_activity_last_7_days()
-    return render_template("dashboard.html",
-                           e_labels=e_labels, e_vals=e_vals,
-                           o_labels=o_labels, o_vals=o_vals,
-                           profit_vals=profit_vals,
-                           c_labels=c_labels, c_vals=c_vals)
+    conn = get_db_connection()
 
-@app.route("/orders")
-@login_required
-def orders_page():
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("""
-      SELECT o.id, c.name as client, o.date, o.status, o.total
-      FROM orders o JOIN clients c ON c.id=o.client_id
-      ORDER BY o.date DESC, o.id DESC
-    """ )
-    rows = cur.fetchall()
+    role = getattr(current_user, "role", "admin")
+    if role == "admin":
+        total_clients = conn.execute("SELECT COUNT(*) FROM client").fetchone()[0]
+        total_orders = conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+        orders_livree = conn.execute("SELECT COUNT(*) FROM orders WHERE situation = 'LIVREE'").fetchone()[0]
+        orders_encours = conn.execute("SELECT COUNT(*) FROM orders WHERE situation = 'EN COURS'").fetchone()[0]
+        orders_livraison = conn.execute("SELECT COUNT(*) FROM orders WHERE situation = 'LIVRAISON'").fetchone()[0]
+        total_delivery = conn.execute("SELECT COUNT(*) FROM delivery").fetchone()[0]
+    else:
+        client_row = conn.execute(
+            "SELECT Entreprise FROM client WHERE N = ?", (getattr(current_user, "client_id", -1),)
+        ).fetchone()
+
+        if client_row:
+            client_name = client_row["Entreprise"]
+            total_clients = 1
+            total_orders = conn.execute("SELECT COUNT(*) FROM orders WHERE client = ?", (client_name,)).fetchone()[0]
+            orders_livree = conn.execute("SELECT COUNT(*) FROM orders WHERE client = ? AND situation = 'LIVREE'", (client_name,)).fetchone()[0]
+            orders_encours = conn.execute("SELECT COUNT(*) FROM orders WHERE client = ? AND situation = 'EN COURS'", (client_name,)).fetchone()[0]
+            orders_livraison = conn.execute("SELECT COUNT(*) FROM orders WHERE client = ? AND situation = 'LIVRAISON'", (client_name,)).fetchone()[0]
+            total_delivery = conn.execute("SELECT COUNT(*) FROM delivery WHERE client = ?", (client_name,)).fetchone()[0]
+        else:
+            total_clients = total_orders = orders_livree = orders_encours = orders_livraison = total_delivery = 0
+
     conn.close()
-    return render_template("orders.html", orders=rows)
 
-@app.route("/deliveries")
-@login_required
-def deliveries_page():
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("""
-      SELECT d.id, d.order_id, c.name as client, d.date, d.status
-      FROM deliveries d JOIN clients c ON c.id=d.client_id
-      ORDER BY d.date DESC, d.id DESC
-    """ )
-    rows = cur.fetchall()
-    conn.close()
-    return render_template("deliveries.html", deliveries=rows)
+    # dashboard.html (design Spike) + charts via charts.js
+    # (si tu veux des vraies séries, on les passera ici)
+    return render_template(
+        "dashboard.html",
+        total_clients=total_clients,
+        total_orders=total_orders,
+        total_delivery=total_delivery,
+        orders_livree=orders_livree,
+        orders_encours=orders_encours,
+        orders_livraison=orders_livraison
+    )
 
+# ---- Clients (endpoint aligné avec base.html → clients_page) ----
 @app.route("/clients")
 @login_required
 def clients_page():
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("""
-      SELECT c.id, c.name, c.email,
-             (SELECT COUNT(*) FROM orders o WHERE o.client_id=c.id) as orders
-      FROM clients c ORDER BY c.id DESC
-    """ )
-    rows = cur.fetchall()
+    conn = get_db_connection()
+    clients_list = conn.execute("""
+        SELECT N AS id, Entreprise AS name, Email, Contact, Tel
+        FROM client
+        ORDER BY N ASC
+    """).fetchall()
     conn.close()
-    return render_template("clients.html", clients=rows)
+    # template design conservé
+    return render_template("clients.html", clients=clients_list)
 
-# ---- Bon de livraison (inline PDF) ----
-@app.route("/deliveries/<int:delivery_id>/bon")
+# ---- Orders (endpoint aligné avec base.html → orders_page) ----
+@app.route("/orders")
 @login_required
-def bon_livraison(delivery_id):
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("""
-      SELECT d.id as delivery_id, d.date as delivery_date, d.status as delivery_status,
-             o.id as order_id, o.date as order_date, o.total,
-             c.name as client, c.email
-      FROM deliveries d
-      JOIN orders o ON o.id = d.order_id
-      JOIN clients c ON c.id = d.client_id
-      WHERE d.id = ?
-    """, (delivery_id,))
-    data = cur.fetchone()
+def orders_page():
+    conn = get_db_connection()
+    rows = conn.execute("""
+        SELECT num_reservation, client, date_reservation, situation, reste, total_livre
+        FROM orders
+        ORDER BY date_reservation DESC
+        LIMIT 200
+    """).fetchall()
+    orders = []
+    for r in rows:
+        total = (r["reste"] or 0) + (r["total_livre"] or 0)
+        orders.append({
+            "id": r["num_reservation"],
+            "client": r["client"],
+            "date": r["date_reservation"],
+            "status": r["situation"],
+            "total": float(total)
+        })
     conn.close()
-    if not data:
-        return "Delivery not found", 404
+    return render_template("orders.html", orders=orders)
 
-    buffer = io.BytesIO()
-    pdf = canvas.Canvas(buffer)
-    pdf.setFont("Helvetica-Bold", 16)
-    pdf.drawString(200, 800, "Company XYZ")
-    pdf.setFont("Helvetica", 14)
-    pdf.drawString(200, 780, "Bon de livraison")
-    pdf.setFont("Helvetica", 12)
-    y = 750
-    pdf.drawString(100, y, f"Client : {data['client']}"); y -= 20
-    pdf.drawString(100, y, f"Email : {data['email']}"); y -= 20
-    pdf.drawString(100, y, f"Commande n° : {data['order_id']}  Date : {data['order_date']}"); y -= 20
-    pdf.drawString(100, y, f"Montant total : {data['total']} €"); y -= 20
-    pdf.drawString(100, y, f"Livraison n° : {data['delivery_id']}  Date : {data['delivery_date']}"); y -= 20
-    pdf.drawString(100, y, f"Statut : {data['delivery_status']}"); y -= 40
-    pdf.drawString(100, y, "Signature Client : _____________________"); y -= 40
-    pdf.drawString(100, y, "Signature Entreprise : _________________")
-    pdf.showPage()
-    pdf.save()
-    buffer.seek(0)
+# ---- Deliveries (endpoint aligné avec base.html → deliveries_page) ----
+@app.route("/deliveries")
+@login_required
+def deliveries_page():
+    conn = get_db_connection()
+    rows = conn.execute("""
+        SELECT nl, num_reservation, client, date_livraison, montant, observation
+        FROM delivery
+        ORDER BY date_livraison DESC
+        LIMIT 200
+    """).fetchall()
+    deliveries = []
+    for r in rows:
+        # statut dérivé (si tu as une règle précise, on l’encode ici)
+        status = "Livrée" if (r["montant"] or 0) > 0 or (row_get(r, "observation", "") or "").upper() == "LIVREE" else "En transit"
+        deliveries.append({
+            "id": r["nl"],
+            "order_id": r["num_reservation"],
+            "client": r["client"],
+            "date": r["date_livraison"],
+            "status": status
+        })
+    conn.close()
+    return render_template("deliveries.html", deliveries=deliveries)
 
-    resp = make_response(buffer.read())
-    resp.headers["Content-Type"] = "application/pdf"
-    resp.headers["Content-Disposition"] = "inline; filename=bon_livraison.pdf"
-    return resp
+# ============================
+#   ADMIN (identiques à l’ancien)
+# ============================
+
+@app.route("/admin/create_user", methods=["GET", "POST"])
+@login_required
+def create_user():
+    role = getattr(current_user, "role", "admin")
+    if role != "admin":
+        flash("Accès refusé : réservé aux administrateurs ❌", "danger")
+        return redirect(url_for("dashboard"))
+
+    conn = get_db_connection()
+    clients = conn.execute("SELECT N AS id, Entreprise AS company_name FROM client").fetchall()
+
+    if request.method == "POST":
+        username = request.form["username"].strip()
+        password = request.form["password"].strip()
+        client_id = request.form["client_id"]
+
+        exists = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
+        if exists:
+            flash("❌ Ce nom d'utilisateur existe déjà", "danger")
+            conn.close()
+            return redirect(url_for("create_user"))
+
+        password_hash = generate_password_hash(password)
+        # si la table n’a pas role/client_id, l’INSERT ci-dessous plantera → d’où le patch DB conseillé plus bas
+        try:
+            conn.execute(
+                "INSERT INTO users (username, password_hash, role, client_id) VALUES (?, ?, ?, ?)",
+                (username, password_hash, "client", client_id)
+            )
+        except sqlite3.OperationalError:
+            # fallback si ancienne table sans colonnes nouvelles
+            conn.execute(
+                "INSERT INTO users (username, password_hash) VALUES (?, ?)",
+                (username, password_hash)
+            )
+        conn.commit()
+        conn.close()
+
+        flash(f"✅ Compte '{username}' créé avec succès", "success")
+        return redirect(url_for("clients_page"))
+
+    conn.close()
+    return render_template("create_user.html", clients=clients)
+
+@app.route("/admin/users")
+@login_required
+def list_users():
+    role = getattr(current_user, "role", "admin")
+    if role != "admin":
+        flash("Accès refusé ❌", "danger")
+        return redirect(url_for("dashboard"))
+
+    conn = get_db_connection()
+    # jointure tolérante : si pas de client_id, client_name restera None
+    try:
+        users = conn.execute("""
+            SELECT u.id, u.username, u.role, u.client_id, c.Entreprise AS client_name
+            FROM users u
+            LEFT JOIN client c ON u.client_id = c.N
+            ORDER BY u.id ASC
+        """).fetchall()
+    except sqlite3.OperationalError:
+        # table users sans role/client_id
+        users = conn.execute("""
+            SELECT id, username, NULL as role, NULL as client_id
+            FROM users
+            ORDER BY id ASC
+        """).fetchall()
+    conn.close()
+
+    return render_template("list_users.html", users=users)
+
+@app.route("/admin/users/delete/<int:user_id>", methods=["POST"])
+@login_required
+def delete_user(user_id):
+    role = getattr(current_user, "role", "admin")
+    if role != "admin":
+        flash("Accès refusé ❌", "danger")
+        return redirect(url_for("dashboard"))
+
+    conn = get_db_connection()
+    conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+
+    flash("✅ Utilisateur supprimé avec succès", "success")
+    return redirect(url_for("list_users"))
 
 if __name__ == "__main__":
     app.run(debug=True, port=3333)

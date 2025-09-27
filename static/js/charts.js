@@ -1,52 +1,119 @@
+// ==========================
+//  Earning Chart
+// ==========================
+var optionsEarning = {
+  chart: {
+    type: 'area',
+    height: 200,
+    toolbar: { show: false },
+    sparkline: { enabled: true }
+  },
+  stroke: {
+    curve: 'smooth',
+    width: 2
+  },
+  fill: {
+    type: "gradient",
+    gradient: {
+      shadeIntensity: 1,
+      opacityFrom: 0.4,
+      opacityTo: 0,
+      stops: [0, 90, 100]
+    }
+  },
+  series: [{
+    name: 'Earning',
+    data: eVals
+  }],
+  xaxis: {
+    categories: eLabels
+  },
+  colors: ['#5D87FF']
+};
+new ApexCharts(document.querySelector("#earningChart"), optionsEarning).render();
 
-(function(){
-  const primary = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim() || '#5D87FF';
-  const cyan = getComputedStyle(document.documentElement).getPropertyValue('--cyan').trim() || '#49BEFF';
 
-  const earningOptions = {
-    chart: { type: 'bar', height: 250, toolbar: { show:false }, foreColor: '#94A3B8' },
-    series: [{ name:'Earnings', data: (typeof eVals!=='undefined') ? eVals : [12,18,14,20,22,26,23] }],
-    xaxis: { categories: (typeof eLabels!=='undefined') ? eLabels : ['M','T','W','T','F','S','S'] },
-    colors: [primary],
-    plotOptions: { bar: { borderRadius: 6, columnWidth: '40%' } },
-    grid: { borderColor: 'rgba(255,255,255,0.06)' },
-  };
-  const earningEl = document.querySelector('#earningChart');
-  if(earningEl){ new ApexCharts(earningEl, earningOptions).render(); }
+// ==========================
+//  Orders Chart
+// ==========================
+var optionsOrders = {
+  chart: {
+    type: 'bar',
+    height: 200,
+    toolbar: { show: false },
+    sparkline: { enabled: true }
+  },
+  plotOptions: {
+    bar: {
+      columnWidth: '45%',
+      borderRadius: 4
+    }
+  },
+  series: [{
+    name: 'Orders',
+    data: oVals
+  }],
+  xaxis: {
+    categories: oLabels
+  },
+  colors: ['#49BEFF']
+};
+new ApexCharts(document.querySelector("#ordersChart"), optionsOrders).render();
 
-  const orderOptions = {
-    chart: { type: 'area', height: 250, toolbar: { show:false }, foreColor: '#94A3B8' },
-    series: [{ name:'Orders', data: (typeof oVals!=='undefined') ? oVals : [5,12,8,15,18,25,30] }],
-    colors: [cyan],
-    stroke: { curve: 'smooth', width: 3 },
-    fill: { type: 'gradient', gradient: { shadeIntensity: 0.5, opacityFrom: 0.25, opacityTo: 0.05 } },
-    xaxis: { categories: (typeof oLabels!=='undefined') ? oLabels : ['M','T','W','T','F','S','S'] },
-    grid: { borderColor: 'rgba(255,255,255,0.06)' },
-  };
-  const ordersEl = document.querySelector('#ordersChart');
-  if(ordersEl){ new ApexCharts(ordersEl, orderOptions).render(); }
 
-  const profitOptions = {
-    chart: { type: 'donut', height: 260, foreColor: '#94A3B8' },
-    series: (typeof profitVals!=='undefined') ? profitVals : [300,600,100],
-    labels: ['Profit','Cost','Fees'],
-    colors: [primary, '#64748b', cyan],
-    dataLabels: { enabled: false },
-    legend: { position: 'bottom' },
-    plotOptions: { pie: { donut: { size: '68%' } } }
-  };
-  const profitEl = document.querySelector('#profitChart');
-  if(profitEl){ new ApexCharts(profitEl, profitOptions).render(); }
+// ==========================
+//  Profit Chart
+// ==========================
+var optionsProfit = {
+  chart: {
+    type: 'line',
+    height: 200,
+    toolbar: { show: false },
+    sparkline: { enabled: true }
+  },
+  stroke: {
+    curve: 'smooth',
+    width: 3
+  },
+  markers: {
+    size: 4
+  },
+  series: [{
+    name: 'Profit',
+    data: profitVals
+  }],
+  xaxis: {
+    categories: eLabels
+  },
+  colors: ['#E9B949']
+};
+new ApexCharts(document.querySelector("#profitChart"), optionsProfit).render();
 
-  const customersOptions = {
-    chart: { type:'line', height: 260, toolbar: { show:false }, sparkline:{enabled:false}, foreColor: '#94A3B8' },
-    series: [{ name:'Active Customers', data: (typeof cVals!=='undefined') ? cVals : [1,2,1,3,2,2,3] }],
-    colors: [primary],
-    stroke: { curve:'smooth', width:3 },
-    xaxis: { categories: (typeof cLabels!=='undefined') ? cLabels : ['M','T','W','T','F','S','S'] },
-    grid: { borderColor: 'rgba(255,255,255,0.06)' },
-  };
-  const customersEl = document.querySelector('#customersChart');
-  if(customersEl){ new ApexCharts(customersEl, customersOptions).render(); }
 
-})();
+// ==========================
+//  Customers Chart
+// ==========================
+var optionsCustomers = {
+  chart: {
+    type: 'bar',
+    height: 200,
+    toolbar: { show: false },
+    sparkline: { enabled: true }
+  },
+  plotOptions: {
+    bar: {
+      horizontal: true,
+      barHeight: '60%',
+      borderRadius: 4
+    }
+  },
+  series: [{
+    name: 'Customers',
+    data: cVals
+  }],
+  xaxis: {
+    categories: cLabels
+  },
+  colors: ['#22c55e']
+};
+new ApexCharts(document.querySelector("#customersChart"), optionsCustomers).render();
